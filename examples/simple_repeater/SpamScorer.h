@@ -79,6 +79,13 @@
   #define SPAM_DEFAULT_MODE SPAM_MODE_OFF
 #endif
 
+// Update package for a model sent over LoRa (ModelSync), little endian:
+//   'S' 'M' fmt=1 kind=1 featset hidden nfeat 0 | version u32
+//   W1Q int8[hidden*nfeat] | W1S f32[nfeat] | W2Q int8[hidden] | W2S f32 | B1 f32[hidden] | B2 f32
+// followed, outside this layout, by the owner's Ed25519 signature.
+#define SPAM_PKG_HDR   12
+#define SPAM_PKG_BYTES (SPAM_PKG_HDR + 16 * SPAM_NUM_FEATURES + 4 * SPAM_NUM_FEATURES + 16 + 4 + 4 * 16 + 4)
+
 class SpamScorer {
   struct Event {
     uint16_t t;      // SPAM_TICK_S ticks
@@ -106,6 +113,11 @@ class SpamScorer {
   bool names_loaded;   // memory restored from flash since the last reset
   bool warm_set, warming;
   uint32_t warm_until;
+
+  // Model weights in RAM (dequantised): the built-in model, or one received over LoRa.
+  float w1[16][SPAM_NUM_FEATURES], b1[16], w2[16], b2;
+  uint32_t model_version;
+  bool model_builtin;
 
   uint8_t mode;
   uint8_t threshold;   // 0..100
@@ -173,6 +185,18 @@ public:
     if (!warm_set) return names_loaded ? 0 : SPAM_WARMUP_S;   // nothing scored yet
     return now_s < warm_until ? warm_until - now_s : 0;
   }
+
+  // Model: the built-in one, or an update package (layout above, without its
+  // signature, which the caller has already checked). A package for another
+  // feature set or shape is refused and the current model is kept.
+  void useBuiltinModel();
+  bool useModelPackage(const uint8_t* pkg, size_t len);
+  static bool packageFits(const uint8_t* pkg, size_t len);   // shape and feature set only
+  static uint8_t featureSet();   // the feature set this firmware computes (SpamModel.h)
+  static uint32_t builtinVersion();
+  static uint32_t packageVersion(const uint8_t* pkg) { return pkg[8] | pkg[9] << 8 | pkg[10] << 16 | (uint32_t)pkg[11] << 24; }
+  uint32_t modelVersion() const { return model_version; }
+  bool modelBuiltin() const { return model_builtin; }
 
   static uint32_t fnv1a32(const uint8_t* data, size_t len);
   static uint16_t fnv1a16(const uint8_t* data, size_t len);

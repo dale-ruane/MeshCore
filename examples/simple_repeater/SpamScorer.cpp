@@ -70,7 +70,54 @@ uint16_t SpamScorer::bodyHash(const char* text, size_t len) {
 }
 
 SpamScorer::SpamScorer() : mode(SPAM_DEFAULT_MODE <= SPAM_MODE_DROP ? SPAM_DEFAULT_MODE : SPAM_MODE_OFF), threshold(90), scored(0), flagged(0) {
+  useBuiltinModel();
   reset();
+}
+
+static_assert(SPAM_HIDDEN == 16, "weights in RAM are sized for 16 hidden units");
+
+void SpamScorer::useBuiltinModel() {
+  for (int h = 0; h < 16; h++) {
+    for (int f = 0; f < SPAM_NUM_FEATURES; f++) w1[h][f] = (float)SPAM_W1Q[h][f] * SPAM_W1S[f];
+    b1[h] = SPAM_B1[h];
+    w2[h] = (float)SPAM_W2Q[h] * SPAM_W2S;
+  }
+  b2 = SPAM_B2;
+  model_version = SPAM_MODEL_VERSION;
+  model_builtin = true;
+}
+
+static float rdf(const uint8_t* p) {
+  float v;
+  memcpy(&v, p, 4);   // little endian on every supported target
+  return v;
+}
+
+uint8_t SpamScorer::featureSet() { return SPAM_MODEL_FEATSET; }
+uint32_t SpamScorer::builtinVersion() { return SPAM_MODEL_VERSION; }
+
+bool SpamScorer::packageFits(const uint8_t* pkg, size_t len) {
+  return len == SPAM_PKG_BYTES && pkg[0] == 'S' && pkg[1] == 'M' && pkg[2] == 1 && pkg[3] == 1
+         && pkg[4] == SPAM_MODEL_FEATSET && pkg[5] == 16 && pkg[6] == SPAM_NUM_FEATURES;
+}
+
+bool SpamScorer::useModelPackage(const uint8_t* pkg, size_t len) {
+  if (!packageFits(pkg, len)) return false;
+  const uint8_t* p = pkg + SPAM_PKG_HDR;
+  const int8_t* q1 = (const int8_t*)p;
+  const uint8_t* s1 = p + 16 * SPAM_NUM_FEATURES;
+  const int8_t* q2 = (const int8_t*)(s1 + 4 * SPAM_NUM_FEATURES);
+  const uint8_t* rest = (const uint8_t*)q2 + 16;
+  const float s2 = rdf(rest);
+  for (int h = 0; h < 16; h++) {
+    for (int f = 0; f < SPAM_NUM_FEATURES; f++) w1[h][f] = (float)q1[h * SPAM_NUM_FEATURES + f] * rdf(s1 + 4 * f);
+    w2[h] = (float)q2[h] * s2;
+    b1[h] = rdf(rest + 4 + 4 * h);
+  }
+  b2 = rdf(rest + 4 + 64);
+  model_version = packageVersion(pkg);
+  model_builtin = false;
+  return true;
 }
 
 void SpamScorer::reset() {
@@ -363,11 +410,11 @@ uint8_t SpamScorer::score(uint32_t now_s, uint8_t first_hop, uint8_t chash, uint
   observe(now_s, first_hop, chash, hops, payload_len, sender, sender_len, text, text_len, x);
 
   // SPAM_NUM_FEATURES -> SPAM_HIDDEN ReLU -> 1 sigmoid. Input scaling is folded into W1/B1.
-  float z = SPAM_B2;
-  for (int h = 0; h < SPAM_HIDDEN; h++) {
-    float a = SPAM_B1[h];
-    for (int f = 0; f < SPAM_NUM_FEATURES; f++) a += ((float)SPAM_W1Q[h][f] * SPAM_W1S[f]) * x[f];
-    if (a > 0) z += ((float)SPAM_W2Q[h] * SPAM_W2S) * a;
+  float z = b2;
+  for (int h = 0; h < 16; h++) {
+    float a = b1[h];
+    for (int f = 0; f < SPAM_NUM_FEATURES; f++) a += w1[h][f] * x[f];
+    if (a > 0) z += w2[h] * a;
   }
   const float p = 1.0f / (1.0f + expf(-z));
   uint8_t s = (uint8_t)(p * 100.0f + 0.5f);

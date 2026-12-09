@@ -1428,7 +1428,7 @@ bool FilterRules::saveSpamNames(FILESYSTEM* fs) {
 // the name memory's format (and its warm-up) is untouched.
 static bool spamLinesWrite(File& f, void* ctx) {
   FilterRules& filter = *(FilterRules*)ctx;
-  SpamScorer& s = filter.spamRef();
+  SpamScorer& s = filter.spamScorer();
   const uint32_t now_s = filter.spamNowS();
   uint8_t hdr[2], rec[8];
   s.convHeader(hdr);

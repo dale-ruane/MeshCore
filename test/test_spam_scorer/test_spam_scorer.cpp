@@ -338,6 +338,30 @@ TEST(SpamScorer, RestoredNamesSkipWarmUp) {
   EXPECT_TRUE(after.shouldDrop(sc));
 }
 
+TEST(SpamScorer, UpdatePackageScoresLikeBuiltIn) {
+  // The package is the built-in model's own bytes: loading it changes nothing.
+  SpamScorer a, b;
+  ASSERT_TRUE(b.useModelPackage(SPAM_TEST_PKG, sizeof(SPAM_TEST_PKG)));
+  EXPECT_FALSE(b.modelBuiltin());
+  EXPECT_EQ(b.modelVersion(), a.modelVersion());
+  const size_t n = sizeof(SPAM_VECS) / sizeof(SPAM_VECS[0]);
+  for (size_t i = 0; i < n; i++) {
+    const SpamVec& v = SPAM_VECS[i];
+    EXPECT_EQ(a.score(v.t, v.fh, v.ch, v.hops, v.plen, v.s, v.sl, v.x, v.xl),
+              b.score(v.t, v.fh, v.ch, v.hops, v.plen, v.s, v.sl, v.x, v.xl)) << i;
+  }
+}
+
+TEST(SpamScorer, PackageForAnotherFeatureSetIsRefused) {
+  SpamScorer s;
+  uint8_t pkg[sizeof(SPAM_TEST_PKG)];
+  memcpy(pkg, SPAM_TEST_PKG, sizeof(pkg));
+  pkg[4]++;   // a model trained on a different feature set
+  EXPECT_FALSE(s.useModelPackage(pkg, sizeof(pkg)));
+  EXPECT_TRUE(s.modelBuiltin());
+  EXPECT_FALSE(s.useModelPackage(SPAM_TEST_PKG, sizeof(SPAM_TEST_PKG) - 1));
+}
+
 static float count(float x) { return roundf(expm1f(x)); }   // inputs hold log1p of counts
 
 TEST(SpamScorer, NameRatesCountEveryLine) {
@@ -406,9 +430,9 @@ TEST(SpamScorer, RepliesAreHeldOnlyForNewFlaggedSenders) {
 
 TEST(SpamScorer, StateFitsBudget) {
   // ring (4 KB) + new and fast bits + name shapes (512 B) + two 4 KB Bloom
-  // generations + line-week sketch (1 KB) + flagged
+  // generations + line-week sketch (1 KB) + weights (1.7 KB) + flagged
   // senders (128 B) + convicted lines (1 KB)
-  EXPECT_LE(sizeof(SpamScorer), 15200u);
+  EXPECT_LE(sizeof(SpamScorer), 17000u);
 }
 
 int main(int argc, char **argv) {

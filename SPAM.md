@@ -187,6 +187,92 @@ All commands begin with `filter spam`. They work over serial and remote admin.
 Mode and threshold are saved in `/spam_cfg`. Counters and the `last` list live
 in RAM and reset on reboot.
 
+## Updating the model without new firmware
+
+The weights built into the firmware are the starting model. An operator can
+replace them with their own, and repeaters can pass a new model on to each
+other over LoRa, without reflashing.
+
+### Who may change the model
+
+Two keys decide it, and a model needs both:
+
+- **The owner key** says what may be installed. You sign each model package
+  with your own Ed25519 key, and a repeater installs only packages signed by
+  the owner key it was given. Without an owner key it installs nothing.
+- **The trusted list** says where a model may be fetched from: up to 8
+  neighbouring repeaters, by public key. A repeater only acts on offers from a
+  trusted neighbour, and the offer itself is signed by that neighbour.
+
+So a stranger can neither push a model nor pose as a trusted neighbour.
+
+### How a model spreads
+
+It moves one hop at a time and is never flooded:
+
+1. A repeater holding a signed model announces it to its direct neighbours
+   (a zero-hop beacon: version, size, its own key, signed) every 6 to 6.5
+   hours, and within a few minutes of installing a new one.
+2. A neighbour with an older model, which trusts the sender, asks for it.
+3. The signed package (684 bytes) comes over in six zero-hop chunks of up to
+   136 bytes, at most one a minute, and is only kept if it matches the
+   announcement.
+4. The complete package must carry the owner's signature, be built for the
+   inputs this firmware computes (its feature set), and be newer than the
+   model in use. Only then is it installed, saved and announced onwards.
+
+A firmware that adds a new input ignores packages for the old inputs and keeps
+its built-in model until a matching package arrives.
+
+### Setting it up
+
+```text
+model owner <your 64-hex-digit public key>   # on every repeater
+model trust add <neighbour's public key>     # the repeaters it may fetch from
+model trust list
+model                                        # status
+```
+
+A repeater's public key is shown by `get public.key`. Trust works per
+direction: for two repeaters to swap models both ways, each trusts the other.
+
+### Making and loading a model
+
+`bin/spam_model_tool.py` (Python 3, `cryptography` and `pyserial`) does the
+signing and loading over USB serial:
+
+```text
+bin/spam_model_tool.py keygen              # once: your owner key, kept off the repeaters
+bin/spam_model_tool.py pubkey              # the key for `model owner`
+bin/spam_model_tool.py pack SpamModel.h --version 2027010100
+bin/spam_model_tool.py sign spam_2027010100.unsigned.bin
+bin/spam_model_tool.py push spam_2027010100.signed.bin --port /dev/ttyACM0
+```
+
+`pack` turns any `SpamModel.h` for this firmware's feature set into a
+620-byte package. Its version must be higher than the model in use. The
+private key stays on your computer (`~/.config/meshcore/model_owner.key`, or
+`MODEL_OWNER_KEY`): anyone holding it can sign models your repeaters accept.
+
+### Commands
+
+| Command | Effect |
+|---|---|
+| `model` | Status, e.g. `model spam v2026120830 (lora); sync on; owner 1a2b3c4d; trusted 2; in 1 out 3 refused 0 served 4` |
+| `model sync on` / `off` | Take part in LoRa model sync (saved) |
+| `model owner <hex>` | Set the owner key (saved) |
+| `model trust add <hex>` / `trust del <8+ hex>` / `trust list` | Manage the trusted repeaters (saved) |
+| `model put <offset> <hex>` / `model commit` | Load a signed package in pieces and check and install it (the tool does this) |
+| `model rollback` | Back to the previous package, or the built-in model. The rolled-back version is never installed again |
+| `model beacon` | Announce the held model now |
+
+`in` counts models installed, `out` beacons sent, `refused` packages turned
+down and `served` chunks sent to neighbours. A refusal shows its reason after
+`last:`. The installed package and the one before it are kept in flash
+(`/spam_model`, `/spam_model_prev`) and restored at boot. The settings live in
+`/model_cfg`. Saves happen outside the command handler, so the commands are
+safe over remote admin.
+
 ## Limits and good to know
 
 - **Only what it can decrypt.** Add a `#hashtag` channel to the filter's
@@ -196,9 +282,10 @@ in RAM and reset on reboot.
 - **Each repeater sees its own slice of the mesh.** A repeater far from where a
   flood enters may see only part of a burst and score it lower than one next to
   the source.
-- **Memory:** about 15 KB of RAM (a 512-entry event ring with a name-shape
+- **Memory:** about 17 KB of RAM (a 512-entry event ring with a name-shape
   byte per entry, the two 4 KB Bloom generations, 1 KB of convicted lines, the
-  1 KB line-week sketch and the flagged-sender list), an 8 KB names file and a
+  1 KB line-week sketch, the flagged-sender list and the model weights, kept in
+  RAM so an update can replace them), an 8 KB names file and a
   1 KB lines file. The line-week sketch is not saved: it starts again after a
   reboot.
 - **The first name of a burst is learned.** After a quiet spell, the first
@@ -208,6 +295,7 @@ in RAM and reset on reboot.
 - **Builds can ship in shadow mode:** `-D SPAM_DEFAULT_MODE=1` sets the mode a
   node starts in when it has no saved config. A saved config always wins.
 - **The model is data.** `SpamModel.h` is generated from labelled traffic and
-  can be replaced without touching the scorer. The parity vectors in
+  can be replaced without touching the scorer, in a build or over LoRa (see
+  above). The parity vectors in
   `test/test_spam_scorer/vectors.h` are synthetic, so the tests carry nothing
   from a real mesh.

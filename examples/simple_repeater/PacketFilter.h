@@ -360,7 +360,7 @@ public:
   // filter is on), so its history is complete; it decides a packet only when
   // no rule did, so an explicit forward or drop rule always wins. Shadow mode
   // scores and counts but never drops. Config lives in SPAM_CFG_FILE.
-  SpamScorer& spamScorer() { return spam; }   // model sync swaps its weights
+  SpamScorer& spamScorer() { return spam; }   // model sync swaps its weights; the lines file writer reads it
   uint8_t getSpamMode() const { return spam.getMode(); }
   void setSpamMode(uint8_t m) { spam.setMode(m); clearContentVerdict(); spam_save.markDirty(); }
   uint8_t getSpamThreshold() const { return spam.getThreshold(); }
@@ -377,7 +377,6 @@ public:
   void loadSpamNames(FILESYSTEM* fs);
   void loadSpamLines(FILESYSTEM* fs);
   bool saveSpamLines(FILESYSTEM* fs);
-  SpamScorer& spamRef() { return spam; }   // for the convicted-line file writer
   uint32_t spamNowS() { return uptimeSeconds(); }
   uint16_t getSpamLines() { return spam.convCount(uptimeSeconds()); }
   bool saveSpamNames(FILESYSTEM* fs);   // also called by loop() every SPAM_NAMES_SAVE_S
