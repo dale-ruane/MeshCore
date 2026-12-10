@@ -41,7 +41,7 @@
 #define SPAM_NAMES_FILE        "/spam_names"   // scorer name memory, so a reboot does not make regulars look new
 #define SPAM_NAMES_SAVE_S      3600
 #define SPAM_LINES_FILE        "/spam_lines"   // convicted-line memory (days), saved with the names
-#define SPAM_LAST_N            5
+#define SPAM_LAST_N            64     // about a day of drops on a busy repeater (~2.3 KB)
 #define SPAM_CFG_VERSION       1
 #define SPAM_CFG_RECORD_BYTES  3
 
@@ -240,16 +240,21 @@ class FilterRules {
   uint32_t spam_reply_held;    // replies to a just-flagged sender: dropped (drop mode) or counted (RAM-only)
   LazySave spam_save;          // spam config dirty flag, written back by loop()
   uint32_t spam_names_saved_s; // uptime of the last name-memory save attempt
-  // Last few flagged group texts, for `filter spam last` (RAM-only; no message text).
+  // Recent flagged group texts and held replies, for `filter spam last` (RAM-only;
+  // no message text).
   struct SpamFlag {
     uint32_t t;                  // uptime seconds
     uint8_t score, hops;
+    uint8_t first_hop;           // first repeater on a flood path (when hops > 0)
+    int8_t snr;                  // SNR x4 as received from the last hop
+    char what;                   // d dropped, f flagged only, h reply held, r reply counted (shadow)
+    bool floored;                // a spam-on-sight rule, not the model, set the score
     char chan[10];               // channel store name, or "?xx" (on-air hash)
     char sender[13];             // trimmed on a UTF-8 boundary
   };
   SpamFlag spam_last[SPAM_LAST_N];
   uint8_t spam_last_head, spam_last_used;
-  void recordSpamFlag(uint32_t now_s, uint8_t score, uint8_t hops, uint8_t chash,
+  SpamFlag& recordSpamFlag(uint32_t now_s, uint8_t score, uint8_t hops, uint8_t chash,
                       const mesh::GroupChannel& channel, const char* sender);
   // A 64-bit monotonic clock folded from the 32-bit millis(). Unsigned
   // subtraction handles exactly one wrap: it cannot tell 49.7 days + 1 s from
@@ -371,7 +376,7 @@ public:
   uint32_t getSpamRepliesHeld() const { return spam_reply_held; }
   void resetSpamCounters() { spam.resetCounters(); spam_drops = 0; spam_reply_held = 0; spam_last_head = spam_last_used = 0; }
   // Writes the last flagged messages, newest first: "<age> <chan> <sender> h<hops> s<score>".
-  void formatSpamLast(char* out, size_t out_len, uint32_t now_s) const;
+  void formatSpamLast(char* out, size_t out_len, uint32_t now_s, int skip = 0) const;   // newest first, after `skip`
   uint32_t uptimeSeconds() { return (uint32_t)(uptimeMillis(millis()) / 1000); }
   void loadSpam(FILESYSTEM* fs);
   void loadSpamNames(FILESYSTEM* fs);

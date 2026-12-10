@@ -36,7 +36,7 @@ not have, so they are never scored and always pass through.
 filter on
 filter spam shadow
 filter spam              # status: mode, threshold, counters, name memory
-filter spam last         # the most recent flagged messages
+filter spam last         # the most recent flagged messages (`last 3` skips the newest 3)
 filter spam threshold 80 # optional, see below
 filter spam drop         # once you are happy with what it flags
 ```
@@ -181,8 +181,18 @@ All commands begin with `filter spam`. They work over serial and remote admin.
 | `filter spam` | Status, e.g. `spam drop; threshold 80; scored 1520; flagged 41; dropped 39; replies held 3; lines 6; names restored` |
 | `filter spam off` / `shadow` / `drop` | Set the mode (saved) |
 | `filter spam threshold <1-100>` | Set the flag threshold (saved) |
-| `filter spam last` | The last 5 flagged messages, newest first: age, channel, sender (shortened), hops, score. Never the message text |
+| `filter spam last [<skip>]` | The flagged messages and held replies of about the last day (64 kept, in RAM), newest first, as many as fit one reply; it ends with the command for the next page. Never the message text. See below |
 | `filter spam reset` | Zero the counters and the `last` list. The name memory and convicted lines are kept |
+
+A `filter spam last` entry reads `12m Public MeshNews h3 s100* -8dB @82 drop`:
+age, channel, sender (shortened), hops, score, the SNR it arrived at, the first
+repeater on its path and what happened. A `*` after the score means a
+spam-on-sight rule set it, not the model: a convicted line, a sentence
+repeated 10 times, or 5 fast resends. The outcome is `drop`, `flag` (flagged
+but forwarded: shadow mode, warming up, or a filter rule decided first),
+`held` (a reply to a flagged sender, not forwarded) or `reply` (one counted, in
+shadow mode or while warming up). Check drops you did not expect here; the SNR
+and first hop also show whether a flood came from one nearby transmitter.
 
 Mode and threshold are saved in `/spam_cfg`. Counters and the `last` list live
 in RAM and reset on reboot.
@@ -282,7 +292,8 @@ safe over remote admin.
 - **Each repeater sees its own slice of the mesh.** A repeater far from where a
   flood enters may see only part of a burst and score it lower than one next to
   the source.
-- **Memory:** about 17 KB of RAM (a 512-entry event ring with a name-shape
+- **Memory:** about 2 KB of RAM for the `filter spam last` log, and about 17 KB
+  for the scorer (a 512-entry event ring with a name-shape
   byte per entry, the two 4 KB Bloom generations, 1 KB of convicted lines, the
   1 KB line-week sketch, the flagged-sender list and the model weights, kept in
   RAM so an update can replace them), an 8 KB names file and a

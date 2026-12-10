@@ -122,6 +122,7 @@ class SpamScorer {
   uint8_t mode;
   uint8_t threshold;   // 0..100
   uint32_t scored, flagged;
+  bool floored;                       // the last score() was raised by a spam-on-sight rule
   // Senders flagged in the last SPAM_FLAGGED_S: replies that mention them
   // (@[name], e.g. bots answering a flood) are held too. RAM only.
   struct Flagged { uint32_t name; uint32_t until_s; };
@@ -170,6 +171,7 @@ public:
   void setThreshold(uint8_t t) { threshold = t > 100 ? 100 : t; }
   uint32_t getScored() const { return scored; }
   uint32_t getFlagged() const { return flagged; }
+  bool lastFloored() const { return floored; }   // for the drop log: a rule, not the model, said spam
   void resetCounters() { scored = flagged = 0; }
 
   // Name memory persistence (no filesystem here; the filter does the I/O).

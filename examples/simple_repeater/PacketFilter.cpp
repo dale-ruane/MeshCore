@@ -501,7 +501,7 @@ uint8_t FilterRules::checkPacket(const mesh::Packet* pkt, uint32_t now_millis, c
 
 // ---------------------------------------------------------------- content rules
 
-void FilterRules::recordSpamFlag(uint32_t now_s, uint8_t score, uint8_t hops, uint8_t chash,
+FilterRules::SpamFlag& FilterRules::recordSpamFlag(uint32_t now_s, uint8_t score, uint8_t hops, uint8_t chash,
                                  const mesh::GroupChannel& channel, const char* sender) {
   SpamFlag& f = spam_last[spam_last_head];
   f.t = now_s;
@@ -524,27 +524,41 @@ void FilterRules::recordSpamFlag(uint32_t now_s, uint8_t score, uint8_t hops, ui
   f.sender[n] = 0;
   spam_last_head = (spam_last_head + 1) % SPAM_LAST_N;
   if (spam_last_used < SPAM_LAST_N) spam_last_used++;
+  return f;
 }
 
-void FilterRules::formatSpamLast(char* out, size_t out_len, uint32_t now_s) const {
+void FilterRules::formatSpamLast(char* out, size_t out_len, uint32_t now_s, int skip) const {
   if (spam_last_used == 0) {
     snprintf(out, out_len, "spam last: none flagged");
     return;
   }
+  if (skip >= spam_last_used) {
+    snprintf(out, out_len, "spam last: only %u", (unsigned)spam_last_used);
+    return;
+  }
+  static const char MORE[] = "; more: last 99";   // longest paging hint, kept free
+  static const char* const WHAT[] = {"drop", "flag", "held", "reply"};
   size_t w = 0;
-  for (int k = 0; k < spam_last_used && w + 1 < out_len; k++) {
+  int k = skip;
+  for (; k < spam_last_used; k++) {
     const SpamFlag& f = spam_last[(spam_last_head + SPAM_LAST_N - 1 - k) % SPAM_LAST_N];
     uint32_t age = now_s - f.t;
-    char a[8];
+    char a[8], fh[5] = "";
     if (age < 3600) snprintf(a, sizeof(a), "%lum", (unsigned long)(age / 60));
     else snprintf(a, sizeof(a), "%luh", (unsigned long)(age / 3600));
-    int r = snprintf(out + w, out_len - w, "%s%s %s %s h%u s%u", k ? "; " : "", a, f.chan, f.sender, f.hops, f.score);
-    if (r < 0 || (size_t)r >= out_len - w) {   // entry would not fit: end on the last whole one
+    if (f.hops > 0) snprintf(fh, sizeof(fh), " @%02x", f.first_hop);
+    const int snr = (f.snr >= 0 ? f.snr + 2 : f.snr - 2) / 4;   // whole dB
+    const char* what = WHAT[f.what == 'd' ? 0 : f.what == 'f' ? 1 : f.what == 'h' ? 2 : 3];
+    const size_t room = out_len - w - (k + 1 < spam_last_used ? sizeof(MORE) - 1 : 0);
+    int r = snprintf(out + w, room, "%s%s %s %s h%u s%u%s %ddB%s %s", k > skip ? "; " : "", a, f.chan, f.sender,
+                     f.hops, f.score, f.floored ? "*" : "", snr, fh, what);
+    if (r < 0 || (size_t)r >= room) {   // entry would not fit: end on the last whole one
       out[w] = 0;
       break;
     }
     w += r;
   }
+  if (k < spam_last_used && k > skip) snprintf(out + w, out_len - w, "; more: last %d", k);
 }
 
 // A rule's keyed-channel predicate matches if the delivered (MAC-proven) channel
@@ -616,21 +630,29 @@ uint8_t FilterRules::checkContent(mesh::Packet* pkt, uint8_t type, const mesh::G
     const uint8_t first_hop = (pkt->isRouteFlood() && hops > 0) ? pkt->path[0] : 0;
     const uint8_t score = spam.score((uint32_t)(now / 1000), first_hop, pkt->payload[0], hops,
                                      (uint16_t)pkt->payload_len, sender, strlen(sender), text, strlen(text));
-    if (spam.flags(score)) {
-      recordSpamFlag((uint32_t)(now / 1000), score, hops, pkt->payload[0], channel, sender);
-    }
+    char what = spam.flags(score) ? 'f' : 0;   // drop log tag (SpamFlag::what)
     if (!rule_decided && spam.shouldDrop(score)) {
       verdict = FILTER_ACT_DROP;
       spam_drops++;
       billSaved(est_air_ms);
+      what = 'd';
     } else if (!spam.flags(score) && spam.mentionsFlagged((uint32_t)(now / 1000), text, strlen(text))) {
       // A reply to a sender just flagged (a bot answering the flood): the
       // flood's echo. Shadow mode counts it; drop mode holds it.
       spam_reply_held++;
+      what = 'r';
       if (!rule_decided && spam.shouldDropReply()) {
         verdict = FILTER_ACT_DROP;
         billSaved(est_air_ms);
+        what = 'h';
       }
+    }
+    if (what) {
+      SpamFlag& f = recordSpamFlag((uint32_t)(now / 1000), score, hops, pkt->payload[0], channel, sender);
+      f.first_hop = first_hop;
+      f.snr = pkt->_snr;
+      f.what = what;
+      f.floored = spam.lastFloored();
     }
   }
 
@@ -1875,7 +1897,7 @@ static bool cliRuleIdx(FilterRules& filter, char* arg, int& idx, char* reply) {
 }
 
 #define FILTER_USAGE "Err - usage: on|off|add|list|get|enable|disable|move|del|clear|chan|ratelimit|spam|stats"
-#define SPAM_USAGE "Err - usage: spam [off|shadow|drop|threshold <1-100>|last|reset]"
+#define SPAM_USAGE "Err - usage: spam [off|shadow|drop|threshold <1-100>|last [<skip>]|reset]"
 
 void filterCLI(FilterRules& filter, const char* command, char* reply, RegionMap* regions) {
   // An oversized command is refused whole rather than acted on as a prefix, and
@@ -2018,8 +2040,14 @@ void filterCLI(FilterRules& filter, const char* command, char* reply, RegionMap*
         snprintf(reply, CLI_REPLY_MAX, "OK - spam threshold %ld", v);
       }
     } else if (strcmp(sub, "last") == 0) {
+      const char* tok = nextToken(&p);
+      long skip = 0;
+      if (tok != NULL && !parseIntRange(tok, 0, SPAM_LAST_N - 1, &skip)) {
+        strcpy(reply, SPAM_USAGE);
+        return;
+      }
       if (!cliNoExtra(p, reply, SPAM_USAGE)) return;
-      filter.formatSpamLast(reply, CLI_REPLY_MAX, filter.uptimeSeconds());
+      filter.formatSpamLast(reply, CLI_REPLY_MAX, filter.uptimeSeconds(), (int)skip);
     } else if (strcmp(sub, "reset") == 0) {
       if (!cliNoExtra(p, reply, SPAM_USAGE)) return;
       filter.resetSpamCounters();

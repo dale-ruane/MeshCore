@@ -69,7 +69,7 @@ uint16_t SpamScorer::bodyHash(const char* text, size_t len) {
   return (uint16_t)((h >> 16) ^ h);
 }
 
-SpamScorer::SpamScorer() : mode(SPAM_DEFAULT_MODE <= SPAM_MODE_DROP ? SPAM_DEFAULT_MODE : SPAM_MODE_OFF), threshold(90), scored(0), flagged(0) {
+SpamScorer::SpamScorer() : mode(SPAM_DEFAULT_MODE <= SPAM_MODE_DROP ? SPAM_DEFAULT_MODE : SPAM_MODE_OFF), threshold(90), scored(0), flagged(0), floored(false) {
   useBuiltinModel();
   reset();
 }
@@ -429,9 +429,8 @@ uint8_t SpamScorer::score(uint32_t now_s, uint8_t first_hop, uint8_t chash, uint
   const bool is_new = x[10] > 0.5f, self_rep = x[19] > 0.5f;
   const bool conv = x[20] > 0.5f && (is_new || self_rep || x[12] > 1.0f);
   const bool flood = x[19] >= log1pf((float)SPAM_SELF_FLOOR) && x[24] > 0.0f;
-  if ((conv || flood || (x[21] >= log1pf((float)SPAM_FAST_FLOOR) && self_rep)) &&
-      s < SPAM_CONV_FLOOR)
-    s = SPAM_CONV_FLOOR;
+  floored = conv || flood || (x[21] >= log1pf((float)SPAM_FAST_FLOOR) && self_rep);
+  if (floored && s < SPAM_CONV_FLOOR) s = SPAM_CONV_FLOOR;
   scored++;
   if (flags(s)) {
     flagged++;
