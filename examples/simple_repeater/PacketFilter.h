@@ -376,7 +376,9 @@ public:
   uint32_t getSpamRepliesHeld() const { return spam_reply_held; }
   void resetSpamCounters() { spam.resetCounters(); spam_drops = 0; spam_reply_held = 0; spam_last_head = spam_last_used = 0; }
   // Writes the last flagged messages, newest first: "<age> <chan> <sender> h<hops> s<score>".
-  void formatSpamLast(char* out, size_t out_len, uint32_t now_s, int skip = 0) const;   // newest first, after `skip`
+  // Newest first, after `skip` shown entries; model_only lists just the model's own
+  // flags and drops (no `*` rule, no replies), where any false drop would be.
+  void formatSpamLast(char* out, size_t out_len, uint32_t now_s, int skip = 0, bool model_only = false) const;
   uint32_t uptimeSeconds() { return (uint32_t)(uptimeMillis(millis()) / 1000); }
   void loadSpam(FILESYSTEM* fs);
   void loadSpamNames(FILESYSTEM* fs);

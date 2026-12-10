@@ -181,7 +181,7 @@ All commands begin with `filter spam`. They work over serial and remote admin.
 | `filter spam` | Status, e.g. `spam drop; threshold 80; scored 1520; flagged 41; dropped 39; replies held 3; lines 6; names restored` |
 | `filter spam off` / `shadow` / `drop` | Set the mode (saved) |
 | `filter spam threshold <1-100>` | Set the flag threshold (saved) |
-| `filter spam last [<skip>]` | The flagged messages and held replies of about the last day (64 kept, in RAM), newest first, as many as fit one reply; it ends with the command for the next page. Never the message text. See below |
+| `filter spam last [model] [<skip>]` | The flagged messages and held replies of about the last day (64 kept, in RAM), newest first, as many as fit one reply; it ends with the command for the next page. `model` lists only the model's own calls (no `*`, no replies). Never the message text. See below |
 | `filter spam reset` | Zero the counters and the `last` list. The name memory and convicted lines are kept |
 
 A `filter spam last` entry reads `12m Public MeshNews h3 s100* -8dB @82 drop`:
@@ -193,6 +193,9 @@ but forwarded: shadow mode, warming up, or a filter rule decided first),
 `held` (a reply to a flagged sender, not forwarded) or `reply` (one counted, in
 shadow mode or while warming up). Check drops you did not expect here; the SNR
 and first hop also show whether a flood came from one nearby transmitter.
+Rule-set entries are nearly always a burst already proven to be spam, so
+`filter spam last model` is the quicker daily check: in a replay of five days
+of a busy mesh it was a few pages where the full log was over twenty.
 
 Mode and threshold are saved in `/spam_cfg`. Counters and the `last` list live
 in RAM and reset on reboot.

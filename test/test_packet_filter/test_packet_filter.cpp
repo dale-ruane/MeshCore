@@ -5301,8 +5301,8 @@ TEST_F(FilterTest, SpamCliModesAndThreshold) {
   EXPECT_EQ(cli(filter, "spam threshold 0"), "Err - threshold must be 1..100");
   EXPECT_EQ(cli(filter, "spam threshold 101"), "Err - threshold must be 1..100");
   EXPECT_EQ(filter.getSpamThreshold(), 75);
-  EXPECT_EQ(cli(filter, "spam bogus"), "Err - usage: spam [off|shadow|drop|threshold <1-100>|last [<skip>]|reset]");
-  EXPECT_EQ(cli(filter, "spam drop extra"), "Err - usage: spam [off|shadow|drop|threshold <1-100>|last [<skip>]|reset]");
+  EXPECT_EQ(cli(filter, "spam bogus"), "Err - usage: spam [off|shadow|drop|threshold <1-100>|last [model] [<skip>]|reset]");
+  EXPECT_EQ(cli(filter, "spam drop extra"), "Err - usage: spam [off|shadow|drop|threshold <1-100>|last [model] [<skip>]|reset]");
   EXPECT_EQ(cli(filter, "spam off"), "OK - spam off");
 }
 
@@ -5341,7 +5341,7 @@ TEST_F(FilterTest, SpamLastListsNewestFlagsWithoutText) {
   size_t entries = 1;
   for (char c : last) entries += (c == ';');
   EXPECT_LE(entries, (size_t)SPAM_LAST_N);
-  EXPECT_EQ(cli(filter, "spam last extra"), "Err - usage: spam [off|shadow|drop|threshold <1-100>|last [<skip>]|reset]");
+  EXPECT_EQ(cli(filter, "spam last extra"), "Err - usage: spam [off|shadow|drop|threshold <1-100>|last [model] [<skip>]|reset]");
   cli(filter, "spam reset");
   EXPECT_EQ(cli(filter, "spam last"), "spam last: none flagged");
 }
@@ -5424,7 +5424,25 @@ TEST_F(FilterTest, SpamLastLogsSignalOutcomeAndPages) {
   EXPECT_NE(page.find(" @82 "), std::string::npos) << page;
   EXPECT_EQ(page.find(burstName(19)), std::string::npos) << page;   // the next page starts further back
   EXPECT_EQ(cli(filter, "spam last 63"), "spam last: only " + std::to_string(filter.getSpamFlagged()));
-  EXPECT_EQ(cli(filter, "spam last 64"), "Err - usage: spam [off|shadow|drop|threshold <1-100>|last [<skip>]|reset]");
+  EXPECT_EQ(cli(filter, "spam last 64"), "Err - usage: spam [off|shadow|drop|threshold <1-100>|last [model] [<skip>]|reset]");
+}
+
+TEST_F(FilterTest, SpamLastModelShowsOnlyTheModelsOwnCalls) {
+  warmSpam(filter, fs);
+  cli(filter, "spam drop");
+  EXPECT_EQ(cli(filter, "spam last model"), "spam last model: none flagged");
+  // a convicted line: every drop after the third name is set by the rule (*)
+  for (int i = 0; i < 20; i++) {
+    spamMsg(filter, burstName(i).c_str(), "Join the new mesh at example dot invalid now.", 1000000 + i * 20000, i, 0x82);
+  }
+  const std::string all = cli(filter, "spam last");
+  EXPECT_EQ(all.rfind("0m Public " + burstName(19) + " h4 s100* ", 0), 0u) << all;
+  // the first copies, before the line was convicted, were the model's own call
+  const std::string model = cli(filter, "spam last model");
+  EXPECT_NE(model.find(" drop"), std::string::npos) << model;
+  EXPECT_EQ(model.find("*"), std::string::npos) << model;   // no rule-set entries
+  EXPECT_EQ(model.find("; more:"), std::string::npos) << model;
+  EXPECT_EQ(cli(filter, "spam last model 5"), "spam last model: only " + std::to_string(std::count(model.begin(), model.end(), ';') + 1));
 }
 
 TEST_F(FilterTest, SpamColdStartFlagsButDoesNotDrop) {

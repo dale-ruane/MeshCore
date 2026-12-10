@@ -527,21 +527,28 @@ FilterRules::SpamFlag& FilterRules::recordSpamFlag(uint32_t now_s, uint8_t score
   return f;
 }
 
-void FilterRules::formatSpamLast(char* out, size_t out_len, uint32_t now_s, int skip) const {
-  if (spam_last_used == 0) {
-    snprintf(out, out_len, "spam last: none flagged");
+void FilterRules::formatSpamLast(char* out, size_t out_len, uint32_t now_s, int skip, bool model_only) const {
+  const SpamFlag* shown[SPAM_LAST_N];   // newest first, after the model_only filter
+  int n = 0;
+  for (int k = 0; k < spam_last_used; k++) {
+    const SpamFlag& f = spam_last[(spam_last_head + SPAM_LAST_N - 1 - k) % SPAM_LAST_N];
+    if (!model_only || (!f.floored && (f.what == 'd' || f.what == 'f'))) shown[n++] = &f;
+  }
+  const char* label = model_only ? "spam last model" : "spam last";
+  if (n == 0) {
+    snprintf(out, out_len, "%s: none flagged", label);
     return;
   }
-  if (skip >= spam_last_used) {
-    snprintf(out, out_len, "spam last: only %u", (unsigned)spam_last_used);
+  if (skip >= n) {
+    snprintf(out, out_len, "%s: only %d", label, n);
     return;
   }
-  static const char MORE[] = "; more: last 99";   // longest paging hint, kept free
+  static const char MORE[] = "; more: last model 99";   // longest paging hint, kept free
   static const char* const WHAT[] = {"drop", "flag", "held", "reply"};
   size_t w = 0;
   int k = skip;
-  for (; k < spam_last_used; k++) {
-    const SpamFlag& f = spam_last[(spam_last_head + SPAM_LAST_N - 1 - k) % SPAM_LAST_N];
+  for (; k < n; k++) {
+    const SpamFlag& f = *shown[k];
     uint32_t age = now_s - f.t;
     char a[8], fh[5] = "";
     if (age < 3600) snprintf(a, sizeof(a), "%lum", (unsigned long)(age / 60));
@@ -549,7 +556,7 @@ void FilterRules::formatSpamLast(char* out, size_t out_len, uint32_t now_s, int 
     if (f.hops > 0) snprintf(fh, sizeof(fh), " @%02x", f.first_hop);
     const int snr = (f.snr >= 0 ? f.snr + 2 : f.snr - 2) / 4;   // whole dB
     const char* what = WHAT[f.what == 'd' ? 0 : f.what == 'f' ? 1 : f.what == 'h' ? 2 : 3];
-    const size_t room = out_len - w - (k + 1 < spam_last_used ? sizeof(MORE) - 1 : 0);
+    const size_t room = out_len - w - (k + 1 < n ? sizeof(MORE) - 1 : 0);
     int r = snprintf(out + w, room, "%s%s %s %s h%u s%u%s %ddB%s %s", k > skip ? "; " : "", a, f.chan, f.sender,
                      f.hops, f.score, f.floored ? "*" : "", snr, fh, what);
     if (r < 0 || (size_t)r >= room) {   // entry would not fit: end on the last whole one
@@ -558,7 +565,7 @@ void FilterRules::formatSpamLast(char* out, size_t out_len, uint32_t now_s, int 
     }
     w += r;
   }
-  if (k < spam_last_used && k > skip) snprintf(out + w, out_len - w, "; more: last %d", k);
+  if (k < n && k > skip) snprintf(out + w, out_len - w, "; more: last %s%d", model_only ? "model " : "", k);
 }
 
 // A rule's keyed-channel predicate matches if the delivered (MAC-proven) channel
@@ -1897,7 +1904,7 @@ static bool cliRuleIdx(FilterRules& filter, char* arg, int& idx, char* reply) {
 }
 
 #define FILTER_USAGE "Err - usage: on|off|add|list|get|enable|disable|move|del|clear|chan|ratelimit|spam|stats"
-#define SPAM_USAGE "Err - usage: spam [off|shadow|drop|threshold <1-100>|last [<skip>]|reset]"
+#define SPAM_USAGE "Err - usage: spam [off|shadow|drop|threshold <1-100>|last [model] [<skip>]|reset]"
 
 void filterCLI(FilterRules& filter, const char* command, char* reply, RegionMap* regions) {
   // An oversized command is refused whole rather than acted on as a prefix, and
@@ -2041,13 +2048,15 @@ void filterCLI(FilterRules& filter, const char* command, char* reply, RegionMap*
       }
     } else if (strcmp(sub, "last") == 0) {
       const char* tok = nextToken(&p);
+      const bool model_only = tok != NULL && strcmp(tok, "model") == 0;
+      if (model_only) tok = nextToken(&p);
       long skip = 0;
       if (tok != NULL && !parseIntRange(tok, 0, SPAM_LAST_N - 1, &skip)) {
         strcpy(reply, SPAM_USAGE);
         return;
       }
       if (!cliNoExtra(p, reply, SPAM_USAGE)) return;
-      filter.formatSpamLast(reply, CLI_REPLY_MAX, filter.uptimeSeconds(), (int)skip);
+      filter.formatSpamLast(reply, CLI_REPLY_MAX, filter.uptimeSeconds(), (int)skip, model_only);
     } else if (strcmp(sub, "reset") == 0) {
       if (!cliNoExtra(p, reply, SPAM_USAGE)) return;
       filter.resetSpamCounters();
