@@ -61,7 +61,8 @@ void FilterRules::resetToDefaults() {
   enabled = true;
 }
 
-FilterRules::FilterRules() : spam_drops(0), spam_reply_held(0), spam_last_head(0), spam_last_used(0), spam_names_saved_s(0) {
+FilterRules::FilterRules() : spam_drops(0), spam_reply_held(0), spam_last_head(0), spam_last_used(0), spam_names_saved_s(0),
+                             spam_names_wait_s(SPAM_NAMES_FIRST_S), spam_names_failed(false) {
   resetToDefaults();
 }
 
@@ -85,10 +86,19 @@ void FilterRules::loop(FILESYSTEM* fs) {
   uptimeMillis(millis());
   if (save_flag.due()) save(fs);
   if (spam_save.due()) saveSpam(fs);
-  if (spam.getMode() != SPAM_MODE_OFF && uptimeSeconds() - spam_names_saved_s >= SPAM_NAMES_SAVE_S) {
-    spam_names_saved_s = uptimeSeconds();   // hourly, success or not: a failing disk is not hammered
-    saveSpamNames(fs);
-    saveSpamLines(fs);
+  // After the config saves above, so a names save that cannot fit never keeps
+  // an operator's edit from being written.
+  if (spam.getMode() != SPAM_MODE_OFF && uptimeSeconds() - spam_names_saved_s >= spam_names_wait_s) {
+    spam_names_saved_s = uptimeSeconds();
+    const bool lines_ok = saveSpamLines(fs);   // the small file first: it fits when the large one may not
+    if (saveSpamNames(fs) && lines_ok) {
+      spam_names_failed = false;
+      spam_names_wait_s = SPAM_NAMES_SAVE_S;
+    } else {   // a full or failing disk is not hammered: 1 h, 2 h, ... up to a day
+      const uint32_t next = spam_names_failed ? spam_names_wait_s * 2 : SPAM_NAMES_FIRST_S;
+      spam_names_wait_s = next > SPAM_NAMES_RETRY_MAX_S ? SPAM_NAMES_RETRY_MAX_S : next;
+      spam_names_failed = true;
+    }
   }
 }
 
@@ -1448,8 +1458,35 @@ void FilterRules::loadSpamNames(FILESYSTEM* fs) {
   }
 }
 
+// Save a file the node can live without as ONE copy: no scratch file and no
+// backup. The name memory is 8 KB and the nRF52 filesystem 28 KB, so the three
+// copies a staged save holds at its peak do not fit, and from then on neither
+// does anything else. The price is a power cut during the write: the file fails
+// its CRC at the next boot and the scorer warms up again (flags, no drops).
+// Scratch and backup copies left by older firmware are removed first.
+static bool saveSingle(FILESYSTEM* fs, const char* name, PersistWriteFn writeFn, void* ctx, PersistValidateFn validateFn) {
+  char other[64];
+  persistPath(other, sizeof(other), name, PERSIST_TMP_SUFFIX);
+  if (fs->exists(other)) fs->remove(other);
+  persistPath(other, sizeof(other), name, PERSIST_BAK_SUFFIX);
+  if (fs->exists(other)) fs->remove(other);
+  if (fs->exists(name)) fs->remove(name);   // free its blocks before the new copy needs them
+  File f = fsOpenWrite(fs, name);
+  if (!f) return false;
+  bool ok = writeFn(f, ctx);
+  f.flush();
+  f.close();
+  if (ok) {
+    File check = fsOpenRead(fs, name);
+    ok = check && validateFn(check, NULL);
+    if (check) check.close();
+  }
+  if (!ok) fs->remove(name);   // never leave a partial file holding the space
+  return ok;
+}
+
 bool FilterRules::saveSpamNames(FILESYSTEM* fs) {
-  return saveStaged(fs, SPAM_NAMES_FILE, spamNamesWrite, this, spamNamesValidate, NULL, spamNamesValidate, NULL);
+  return saveSingle(fs, SPAM_NAMES_FILE, spamNamesWrite, this, spamNamesValidate);
 }
 
 // Convicted-line file: 2-byte header (version, next slot), SPAM_CONV_MAX records
@@ -1509,7 +1546,7 @@ void FilterRules::loadSpamLines(FILESYSTEM* fs) {
 }
 
 bool FilterRules::saveSpamLines(FILESYSTEM* fs) {
-  return saveStaged(fs, SPAM_LINES_FILE, spamLinesWrite, this, spamLinesValidate, NULL, spamLinesValidate, NULL);
+  return saveSingle(fs, SPAM_LINES_FILE, spamLinesWrite, this, spamLinesValidate);
 }
 
 // ---------------------------------------------------------------- CLI commands

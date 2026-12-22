@@ -39,7 +39,12 @@
 // untouched. Record: version, mode (SPAM_MODE_*), threshold (1..100).
 #define SPAM_CFG_FILE          "/spam_cfg"
 #define SPAM_NAMES_FILE        "/spam_names"   // scorer name memory, so a reboot does not make regulars look new
-#define SPAM_NAMES_SAVE_S      3600
+// The scorer's memory is 8 KB on a 28 KB filesystem (nRF52), so it is written
+// rarely and as a single copy: an hour after boot, then every 12 hours. A failed
+// save doubles its wait, 1 h up to 24 h.
+#define SPAM_NAMES_FIRST_S     3600
+#define SPAM_NAMES_SAVE_S      (12UL * 3600UL)
+#define SPAM_NAMES_RETRY_MAX_S (24UL * 3600UL)
 #define SPAM_LINES_FILE        "/spam_lines"   // convicted-line memory (days), saved with the names
 #define SPAM_LAST_N            64     // about a day of drops on a busy repeater (~2.3 KB)
 #define SPAM_CFG_VERSION       1
@@ -240,6 +245,8 @@ class FilterRules {
   uint32_t spam_reply_held;    // replies to a just-flagged sender: dropped (drop mode) or counted (RAM-only)
   LazySave spam_save;          // spam config dirty flag, written back by loop()
   uint32_t spam_names_saved_s; // uptime of the last name-memory save attempt
+  uint32_t spam_names_wait_s;  // ...and how long after it the next one is due
+  bool spam_names_failed;      // the last attempt failed: the wait doubles
   // Recent flagged group texts and held replies, for `filter spam last` (RAM-only;
   // no message text).
   struct SpamFlag {

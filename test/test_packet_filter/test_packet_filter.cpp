@@ -3019,7 +3019,11 @@ TEST_F(FilterTest, FailedSaveRetriesSlowlyNotEveryLoop) {
   EXPECT_LE(broken.write_open_attempts, 1u);
   EXPECT_FALSE(broken.exists(CFG_FILE));
 
-  // once the delay has passed again it tries again, and succeeds when it can
+  // a failed save doubles the wait: after one more delay nothing is tried...
+  g_mock_millis += CFG_SAVE_DELAY_MS;
+  filter.loop(&broken);
+  EXPECT_LE(broken.write_open_attempts, 1u);
+  // ...after two it tries again, and succeeds when it can
   g_mock_millis += CFG_SAVE_DELAY_MS;
   filter.loop(&fs);
   EXPECT_TRUE(fs.exists(CFG_FILE));
@@ -3038,9 +3042,27 @@ TEST_F(FilterTest, FailedWriteKeepsTheEditPending) {
   EXPECT_TRUE(broken.files[CFG_FILE].empty());
 
   broken.fail_write = false;
-  g_mock_millis += CFG_SAVE_DELAY_MS;
+  g_mock_millis += 2 * CFG_SAVE_DELAY_MS;   // the retry after one failure waits twice as long
   filter.loop(&broken);
   EXPECT_GT(broken.files[CFG_FILE].size(), 0u);
+}
+
+TEST_F(FilterTest, FailingSavesBackOffInsteadOfHammeringTheFlash) {
+  // A filesystem with no room: retries at 3 s, 6 s, 12 s ... up to about 51
+  // minutes, not every 3 s for ever (10,800 block erases an hour on a full nRF52).
+  filter.addRule();
+  filter.markDirty();
+  NativeFS broken;
+  broken.fail_open = true;
+  g_mock_millis = 0;
+  for (uint32_t s = 0; s < 6 * 3600; s += 1) { g_mock_millis = (uint64_t)s * 1000; filter.loop(&broken); }
+  EXPECT_LE(broken.write_open_attempts, 20u);   // 11 on the way up, then one every 51 minutes
+  EXPECT_GE(broken.write_open_attempts, 12u);
+  // a new edit is tried promptly again, and a success clears the back-off
+  filter.markDirty();
+  g_mock_millis += CFG_SAVE_DELAY_MS;
+  filter.loop(&fs);
+  EXPECT_TRUE(fs.exists(CFG_FILE));
 }
 
 TEST_F(FilterTest, RetryDelaySurvivesAMillisWrap) {
