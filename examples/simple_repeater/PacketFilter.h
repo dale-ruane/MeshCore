@@ -393,6 +393,7 @@ public:
   bool saveSpamLines(FILESYSTEM* fs);
   uint32_t spamNowS() { return uptimeSeconds(); }
   uint16_t getSpamLines() { return spam.convCount(uptimeSeconds()); }
+  void freeSpamCopies(FILESYSTEM* fs);   // boot: drop scratch/backup copies older firmware left
   bool saveSpamNames(FILESYSTEM* fs);   // also called by loop() every SPAM_NAMES_SAVE_S
   void spamNamesHeader(uint8_t hdr[SPAM_NAMES_HDR]);
   const uint8_t* spamNamesData() const { return spam.namesData(); }
